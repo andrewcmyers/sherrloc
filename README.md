@@ -11,6 +11,11 @@ Danfeng Zhang and Andrew C. Myers. In a nutshell, SHErrLoc takes a constraint
 file describing program analysis, and diagnoses the most likely cause of
 errors detected by the static analysis.
 
+### Branches
+
+The original SHErrLoc release is on the `master` branch.
+
+The `scif` branch is the best and latest version. It has significant performance improvements for use as a type checker, and supports weighting constraints.
 
 ## Contents
 ------------------------------------------------------------------------
