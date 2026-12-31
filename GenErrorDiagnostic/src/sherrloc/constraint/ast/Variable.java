@@ -100,11 +100,28 @@ public class Variable extends Element {
         if (map.containsKey(this)) {
             return map.get(this).matches(e, map);
         } else {
-            if (e.getVars().contains(this)) {
+            Element image = e;
+            while (image instanceof Variable && map.containsKey(image)) {
+                image = map.get(image);
+            }
+            if (image.equals(this)) {
+                return !e.equals(this);
+            }
+            if (occursIn(image, map)) {
                 return false;
             }
-            map.put(this, e);
+            map.put(this, image);
             return true;
         }
+    }
+
+    /** Whether this variable occurs in {@code e} once the substitution {@code map} is applied. */
+    private boolean occursIn(Element e, Map<Variable, Element> map) {
+        for (Variable v : e.getVars()) {
+            if (v.equals(this) || map.containsKey(v) && occursIn(map.get(v), map)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

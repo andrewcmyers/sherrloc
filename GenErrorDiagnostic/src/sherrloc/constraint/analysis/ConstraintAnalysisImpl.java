@@ -69,14 +69,15 @@ public class ConstraintAnalysisImpl implements ConstraintAnalysis {
     @Override
     public UnsatPaths genErrorPaths(ConstraintGraph graph) {
         UnsatPaths unsatPaths = new UnsatPaths();
-        Set<Node> allNodes = new HashSet<>(graph.getAllNodes());
-
         if (isVerbose) {
             System.out.println("graph_size: " + graph.getAllNodes().size());
         }
 
         // saturate constraint graph
         PathFinder finder = getPathFinder(graph);
+
+        // includes the nodes added by saturation
+        Set<Node> allNodes = new HashSet<>(graph.getAllNodes());
 
         if (!isRec) {
             for (Node node : graph.getAllNodes()) {

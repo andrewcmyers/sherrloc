@@ -519,6 +519,25 @@ public class ConstraintGraph extends Graph {
         return false;
     }
 
+    /**
+     * Whether saturation can derive edges that make {@code n} reachable though no edge of this
+     * graph does: a bound that flows to every component of a meet flows to the meet, and a join
+     * flows to every bound that each of its components flows to.
+     */
+    private boolean hasDerivedEdges(Node n) {
+        if (n.getElement() instanceof MeetElement) {
+            return true;
+        }
+        for (List<Edge> bundle : leqEdges.get(n).values()) {
+            for (Edge e : bundle) {
+                if (e instanceof JoinEdge) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean hasJoinOrMeetEdge(List<Edge> edges) {
         for (Edge e : edges) {
             if (e instanceof JoinEdge || e instanceof MeetEdge) {
@@ -714,7 +733,7 @@ public class ConstraintGraph extends Graph {
     }
 
     /**
-     * BFS from non-trivial nodes dropping all trivial nodes.
+     * BFS from non-trivial nodes and nodes with derived edges, dropping all trivial nodes.
      */
     private Set<Node> pruneTrivialLeaves() {
         Queue<Node> queue = new LinkedList<>();
@@ -722,7 +741,7 @@ public class ConstraintGraph extends Graph {
         Set<Node> visited = new HashSet<>();
 
         for (Node n : allNodes) {
-            if (!n.getElement().trivialEnd()) {
+            if (!n.getElement().trivialEnd() || hasDerivedEdges(n)) {
                 queue.add(n);
                 queued.add(n);
             }

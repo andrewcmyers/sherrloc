@@ -179,7 +179,8 @@ public class ConstraintPath {
                     }
                 }
 
-                if (!leqElements.empty()
+                // an element with variables may yet be related to anything
+                if (!leqElements.empty() && !leqElements.peek().trivialEnd()
                         && !assumption.satisfiable(leqElements.peek(), eto)
                         && !(leqElements.peek().equals(getFirstElement()) && eto.equals(
                         getLastElement()))) {

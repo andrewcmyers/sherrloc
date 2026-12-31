@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -15,6 +16,7 @@ import sherrloc.constraint.ast.Axiom.EdgeMatch;
 import sherrloc.constraint.ast.Axiom.PremiseMatch;
 import sherrloc.constraint.ast.ConstructorApplication;
 import sherrloc.constraint.ast.Element;
+import sherrloc.constraint.ast.EnumerableElement;
 import sherrloc.constraint.ast.FunctionApplication;
 import sherrloc.constraint.ast.Inequality;
 import sherrloc.constraint.ast.JoinElement;
@@ -26,10 +28,12 @@ import sherrloc.graph.ConstraintGraph;
 import sherrloc.graph.Edge;
 import sherrloc.graph.EdgeCondition;
 import sherrloc.graph.HypothesisSet;
+import sherrloc.graph.JoinEdge;
 import sherrloc.graph.LeftEdge;
 import sherrloc.graph.LeqCondition;
 import sherrloc.graph.LeqEdge;
 import sherrloc.graph.LeqRevCondition;
+import sherrloc.graph.MeetEdge;
 import sherrloc.graph.Node;
 import sherrloc.graph.ReductionEdge;
 import sherrloc.graph.RightEdge;
@@ -76,6 +80,31 @@ public class ShortestPathFinder extends CFLPathFinder {
     private boolean actively_expanding;
 
     /**
+     * The bounds of components of meets (lower bounds) and of joins (upper bounds) by constants,
+     * or by meets or joins of them. Only those that no other one implies are kept.
+     */
+    private final Map<Node, List<Bound>> lowerBounds = new HashMap<>();
+    private final Map<Node, List<Bound>> upperBounds = new HashMap<>();
+    /**
+     * The meets with an edge other than those to their components, and the joins with an edge
+     * other than those from their components. Bounds of other meets and joins imply nothing more
+     * than the bounds of their components do.
+     */
+    private final Set<Node> constrainedCompounds = new HashSet<>();
+    /** One node for each constant, regardless of source position. */
+    private final List<Node> constants = new ArrayList<>();
+    /**
+     * For each meet or join and each constant, the minimal hypotheses under which a derived bound
+     * of the meet or join excludes the constant.
+     */
+    private final Map<Node, Map<Node, List<HypothesisSet>>> excluded = new HashMap<>();
+    /** Memoized answers about the order of constants under the global assumptions. */
+    private final Map<Element, Map<Element, Boolean>> constantOrder = new HashMap<>();
+    private final Map<Element, Element> baseElements = new IdentityHashMap<>();
+    /** The base elements of bounds added to the graph by saturation. */
+    private final Set<Element> addedBounds = new HashSet<>();
+
+    /**
      * @param graph A graph to be saturated
      */
     public ShortestPathFinder(ConstraintGraph graph, boolean verbose, boolean isHypo) {
@@ -100,9 +129,15 @@ public class ShortestPathFinder extends CFLPathFinder {
 //			}
 //		}
         initTables();
+        if (!isHypo && g.getEnv() != null) {
+            initBounds();
+        }
         long startTime = System.currentTimeMillis();
         initialize();
         saturation();
+        if (!addedBounds.isEmpty()) {
+            g.getEnv().addElements(addedBounds);
+        }
         long endTime = System.currentTimeMillis();
         if (verbose) {
             System.out.println("path_finding time: " + (endTime - startTime));
@@ -146,6 +181,68 @@ public class ShortestPathFinder extends CFLPathFinder {
                 initConsElements((Application) element, n);
             }
         }
+    }
+
+    /** Finds the constants, and the meets and joins whose bounds matter. */
+    private void initBounds() {
+        Set<Element> seen = new HashSet<>();
+        for (Node n : g.getAllNodes()) {
+            Element e = n.getElement();
+            if (isConstant(e) && seen.add(e.getBaseElement())) {
+                constants.add(n);
+            }
+        }
+        for (Edge e : g.getAllEdges()) {
+            if (e.getFrom().getElement() instanceof MeetElement && !(e instanceof MeetEdge)) {
+                constrainedCompounds.add(e.getFrom());
+            }
+            if (e.getTo().getElement() instanceof JoinElement && !(e instanceof JoinEdge)) {
+                constrainedCompounds.add(e.getTo());
+            }
+        }
+    }
+
+    /**
+     * Whether {@code n} can be a bound: a constant, or a meet (if {@code isMeet}) or join of
+     * constants.
+     */
+    private static boolean isBound(Node n, boolean isMeet) {
+        Element e = n.getElement();
+        return isConstant(e) || (isMeet ? e instanceof MeetElement : e instanceof JoinElement)
+                && allConstants(((EnumerableElement) e).getElements());
+    }
+
+    private static boolean isConstant(Element e) {
+        return e instanceof Constructor c && c.getArity() == 0;
+    }
+
+    private static boolean allConstants(List<Element> elements) {
+        return elements.stream().allMatch(ShortestPathFinder::isConstant);
+    }
+
+    /** The constants whose meet or join is {@code bound}, a node for a bound. */
+    private static List<Element> constantsOf(Node bound) {
+        Element e = bound.getElement();
+        return isConstant(e) ? List.of(e) : ((EnumerableElement) e).getElements();
+    }
+
+    /**
+     * Whether the global assumptions entail {@code b1 <= b2}, where both are lower bounds, or both
+     * upper bounds if {@code isMeet} is false.
+     */
+    private boolean assumedLeq(Node b1, Node b2, boolean isMeet) {
+        List<Element> cs1 = constantsOf(b1), cs2 = constantsOf(b2);
+        return isMeet
+                ? cs2.stream().allMatch(c2 -> cs1.stream().anyMatch(c1 -> assumedLeq(c1, c2)))
+                : cs1.stream().allMatch(c1 -> cs2.stream().anyMatch(c2 -> assumedLeq(c1, c2)));
+    }
+
+    /** Whether the global assumptions entail {@code c1 <= c2}, for constants c1 and c2. */
+    private boolean assumedLeq(Element c1, Element c2) {
+        Element b1 = baseElements.computeIfAbsent(c1, Element::getBaseElement);
+        Element b2 = baseElements.computeIfAbsent(c2, Element::getBaseElement);
+        return b1.equals(b2) || constantOrder.computeIfAbsent(b1, k -> new HashMap<>())
+                .computeIfAbsent(b2, k -> g.getEnv().leq(b1, b2));
     }
 
     /**
@@ -805,6 +902,15 @@ public class ShortestPathFinder extends CFLPathFinder {
             }
         }
 
+        if (!constrainedCompounds.isEmpty()) {
+            if (meetElements.containsKey(to) && isBound(from, true)) {
+                combineBounds(edge, true);
+            }
+            if (joinElements.containsKey(from) && isBound(to, false)) {
+                combineBounds(edge, false);
+            }
+        }
+
         // if node "from" and "to" belong to same constructor, check if this new
         // link enables a leq relation on the constructor application
         if (actively_expanding && (consElements.containsKey(from) || consElements.containsKey(
@@ -876,5 +982,182 @@ public class ShortestPathFinder extends CFLPathFinder {
                 }
             }
         }
+    }
+
+    /** A bound of one component of a meet or join, and one way of deriving it. */
+    private record Bound(Node node, Option derivation) {
+    }
+
+    /**
+     * Given an LEQ edge between a bound and a component of meets (if {@code isMeet}) or joins,
+     * infers LEQ edges between those and combinations of bounds of their components: if c1 <= e1
+     * and c2 <= e2, then c1 meet c2 <= e1 meet e2, and dually for joins and upper bounds.
+     * Combinations are simplified using the global assumptions.
+     */
+    private void combineBounds(LeqEdge edge, boolean isMeet) {
+        Node component = isMeet ? edge.getTo() : edge.getFrom();
+        HypothesisSet hyps = edge.getHypotheses();
+        if (!Integer.valueOf(edge.getLength())
+                .equals(leqTable(edge.getFrom(), edge.getTo()).get(hyps))) {
+            return; // a better derivation has replaced this one
+        }
+        Bound given = new Bound(isMeet ? edge.getFrom() : edge.getTo(),
+                new Option(hyps, edge.getLength(), new Evidence(edge.getFrom(), edge.getTo(),
+                        LeqCondition.getInstance(), hyps)));
+        List<Bound> known = boundsOf(component, isMeet);
+        if (known.stream().anyMatch(b -> implies(b, given, isMeet))) {
+            return;
+        }
+        known.removeIf(b -> implies(given, b, isMeet));
+        known.add(given);
+        for (Node compound : (isMeet ? meetElements : joinElements).get(component)) {
+            if (constrainedCompounds.contains(compound)) {
+                combineBounds(given, component, compound, isMeet);
+            }
+        }
+    }
+
+    /**
+     * The bounds found so far for {@code component}: lower bounds if {@code isMeet}, and otherwise
+     * upper bounds.
+     */
+    private List<Bound> boundsOf(Node component, boolean isMeet) {
+        return (isMeet ? lowerBounds : upperBounds).computeIfAbsent(component, k -> {
+            List<Bound> bounds = new ArrayList<>();
+            if (isBound(component, isMeet)) {
+                bounds.add(new Bound(component, new Option(HypothesisSet.EMPTY, 1, null)));
+            }
+            return bounds;
+        });
+    }
+
+    /**
+     * Infers LEQ edges between {@code compound} and combinations of bounds of its components, with
+     * {@code given} as the bound of {@code component}.
+     */
+    private void combineBounds(Bound given, Node component, Node compound, boolean isMeet) {
+        List<List<Bound>> bounds = new ArrayList<>();
+        for (Element e : ((EnumerableElement) compound.getElement()).getElements()) {
+            Node other = g.getNode(e);
+            List<Bound> bs = other.equals(component) ? List.of(given) : boundsOf(other, isMeet);
+            if (bs.isEmpty()) {
+                return;
+            }
+            bounds.add(bs);
+        }
+
+        // A combination excludes a constant iff every bound in it does, so for each constant it
+        // is enough to combine one excluding bound of each component.
+        for (Node constant : constants) {
+            if (!excludes(given, constant, isMeet)) {
+                continue;
+            }
+            List<List<Bound>> excluding = new ArrayList<>();
+            for (List<Bound> bs : bounds) {
+                excluding.add(fewestHypotheses(
+                        bs.stream().filter(b -> excludes(b, constant, isMeet)).toList()));
+            }
+            List<HypothesisSet> known = excluded
+                    .computeIfAbsent(compound, k -> new HashMap<>())
+                    .computeIfAbsent(constant, k -> new ArrayList<>());
+            for (List<Bound> choice : combinations(excluding)) {
+                HypothesisSet all = HypothesisSet.EMPTY;
+                for (Bound b : choice) {
+                    all = all.union(b.derivation().hyps());
+                }
+                HypothesisSet needed = all;
+                if (known.stream().noneMatch(h -> h.isSubsetOf(needed))) {
+                    known.add(needed);
+                    inferCombination(choice, compound, isMeet);
+                }
+            }
+        }
+    }
+
+    /** The ways to choose one element of each list. */
+    private static List<List<Bound>> combinations(List<List<Bound>> lists) {
+        List<List<Bound>> choices = new ArrayList<>();
+        choices.add(List.of());
+        for (List<Bound> list : lists) {
+            List<List<Bound>> extended = new ArrayList<>();
+            for (List<Bound> choice : choices) {
+                for (Bound b : list) {
+                    List<Bound> c = new ArrayList<>(choice);
+                    c.add(b);
+                    extended.add(c);
+                }
+            }
+            choices = extended;
+        }
+        return choices;
+    }
+
+    /** The first of {@code bounds} for each minimal set of hypotheses among them. */
+    private static List<Bound> fewestHypotheses(List<Bound> bounds) {
+        List<Bound> ret = new ArrayList<>();
+        for (Bound b : bounds) {
+            HypothesisSet hyps = b.derivation().hyps();
+            if (ret.stream().noneMatch(r -> r.derivation().hyps().isSubsetOf(hyps))) {
+                ret.removeIf(r -> hyps.isSubsetOf(r.derivation().hyps()));
+                ret.add(b);
+            }
+        }
+        return ret;
+    }
+
+    /**
+     * Whether the global assumptions do not entail that {@code constant} is above the lower bound
+     * {@code b} (if {@code isMeet}), or below the upper bound {@code b}.
+     */
+    private boolean excludes(Bound b, Node constant, boolean isMeet) {
+        return isMeet ? !assumedLeq(b.node(), constant, true)
+                : !assumedLeq(constant, b.node(), false);
+    }
+
+    /** Infers the LEQ edge between {@code compound} and the combination of {@code bounds}. */
+    private void inferCombination(List<Bound> bounds, Node compound, boolean isMeet) {
+        Node combined = combination(bounds, isMeet);
+        Node from = isMeet ? combined : compound;
+        Node to = isMeet ? compound : combined;
+        if (!from.equals(to) && !trivialLeq(from, to)) {
+            inferFromComponents(from, to,
+                    bounds.stream().map(b -> List.of(b.derivation())).toList());
+        }
+    }
+
+    /** Whether bound {@code b1} of a component implies bound {@code b2} of it. */
+    private boolean implies(Bound b1, Bound b2, boolean isMeet) {
+        return b1.derivation().hyps().isSubsetOf(b2.derivation().hyps())
+                && (isMeet ? assumedLeq(b2.node(), b1.node(), true)
+                        : assumedLeq(b1.node(), b2.node(), false));
+    }
+
+    /**
+     * The node for the meet (if {@code isMeet}) or join of the constants in {@code bounds},
+     * without the constants that the global assumptions make redundant. The node is added to the
+     * graph if necessary.
+     */
+    private Node combination(List<Bound> bounds, boolean isMeet) {
+        List<Element> constants = new ArrayList<>();
+        for (Bound b : bounds) {
+            for (Element c : constantsOf(b.node())) {
+                if (constants.stream().noneMatch(
+                        d -> isMeet ? assumedLeq(d, c) : assumedLeq(c, d))) {
+                    constants.removeIf(d -> isMeet ? assumedLeq(c, d) : assumedLeq(d, c));
+                    constants.add(c);
+                }
+            }
+        }
+        if (constants.size() == 1) {
+            return g.getNode(constants.get(0));
+        }
+        constants.sort(Comparator.comparing(Element::toString));
+        Element combined = isMeet ? new MeetElement(constants) : new JoinElement(constants);
+        boolean isNew = !g.hasElement(combined);
+        Node node = g.getNode(combined);
+        if (isNew) {
+            addedBounds.add(combined.getBaseElement());
+        }
+        return node;
     }
 }

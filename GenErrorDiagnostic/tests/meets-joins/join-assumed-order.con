@@ -1,0 +1,16 @@
+CONSTRUCTOR lo 0
+CONSTRUCTOR a 0
+CONSTRUCTOR b 0
+CONSTRUCTOR hi 0
+
+%%
+lo <= a;
+lo <= b;
+a <= hi;
+b <= hi;
+
+%%
+v <= lo;
+w <= a;
+x <= (v join w);
+a <= x;
