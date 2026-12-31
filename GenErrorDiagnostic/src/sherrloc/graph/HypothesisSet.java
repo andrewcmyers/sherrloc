@@ -17,9 +17,11 @@ public final class HypothesisSet {
     public static final HypothesisSet EMPTY = new HypothesisSet(Collections.emptySet());
 
     private final Set<Inequality> inequalities;
+    private final int hash;
 
     private HypothesisSet(Set<Inequality> inequalities) {
         this.inequalities = inequalities;
+        hash = inequalities.hashCode();
     }
 
     /** The hypotheses {@code ieqs}, or the empty set if {@code ieqs} is null. */
@@ -36,10 +38,10 @@ public final class HypothesisSet {
 
     /** The hypotheses in either this set or {@code other}. */
     public HypothesisSet union(HypothesisSet other) {
-        if (other.inequalities.isEmpty() || other == this) {
+        if (other.isSubsetOf(this)) {
             return this;
         }
-        if (inequalities.isEmpty()) {
+        if (isSubsetOf(other)) {
             return other;
         }
         Set<Inequality> u = new HashSet<>(inequalities);
@@ -49,7 +51,8 @@ public final class HypothesisSet {
 
     /** Whether every hypothesis in this set is in {@code other}. */
     public boolean isSubsetOf(HypothesisSet other) {
-        return other.inequalities.containsAll(inequalities);
+        return this == other || size() <= other.size()
+                && other.inequalities.containsAll(inequalities);
     }
 
     /** The number of hypotheses in this set. */
@@ -59,12 +62,13 @@ public final class HypothesisSet {
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof HypothesisSet h && inequalities.equals(h.inequalities);
+        return this == o || o instanceof HypothesisSet h && hash == h.hash
+                && inequalities.equals(h.inequalities);
     }
 
     @Override
     public int hashCode() {
-        return inequalities.hashCode();
+        return hash;
     }
 
     @Override

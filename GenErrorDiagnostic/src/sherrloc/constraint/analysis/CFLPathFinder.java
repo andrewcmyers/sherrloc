@@ -162,9 +162,12 @@ abstract public class CFLPathFinder implements PathFinder {
     protected void initialize() {
 
         List<Edge> edges = g.getAllEdges();
+        // Equal hypothesis sets are shared because comparing a set with itself is fast.
+        Map<HypothesisSet, HypothesisSet> shared = new HashMap<>();
 
         for (Edge edge : edges) {
-            HypothesisSet hyps = HypothesisSet.of(edge.getHypothesis());
+            HypothesisSet hyps = shared.computeIfAbsent(HypothesisSet.of(edge.getHypothesis()),
+                    h -> h);
             if (edge instanceof ConstraintEdge || edge instanceof MeetEdge
                     || edge instanceof JoinEdge) {
                 if (!edge.getFrom().equals(edge.getTo())) {

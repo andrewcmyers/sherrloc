@@ -33,6 +33,12 @@ public class Hypothesis {
      */
     private static Map<GraphKey, PathFinder> saturatedGraphs = new HashMap<GraphKey, PathFinder>();
 
+    /** The number of changes to this hypothesis, not counting those to its parent. */
+    private long changes = 0;
+    /** The saturated graph for this hypothesis as of {@code saturatedAt} changes, if not null. */
+    private PathFinder saturated = null;
+    private long saturatedAt;
+
     private record GraphKey(Set<Inequality> inequalities, Set<Element> elements,
             List<Axiom> axioms) {
     }
@@ -65,6 +71,7 @@ public class Hypothesis {
         assertions.add(toadd);
         elmts.add(toadd.e1);
         elmts.add(toadd.e2);
+        changes++;
     }
 
     /**
@@ -74,6 +81,7 @@ public class Hypothesis {
      */
     public void addAxioms(List<Axiom> axioms) {
         this.axioms.addAll(axioms);
+        changes++;
     }
 
     /**
@@ -84,6 +92,7 @@ public class Hypothesis {
     public void setAxioms(List<Axiom> axioms) {
         this.axioms.clear();
         this.axioms.addAll(axioms);
+        changes++;
     }
 
     /**
@@ -104,7 +113,9 @@ public class Hypothesis {
      */
     private void addElement(Element ele) {
         if (parent == null) {
-            elmts.add(ele.getBaseElement());
+            if (elmts.add(ele.getBaseElement())) {
+                changes++;
+            }
         } else {
             parent.addElement(ele.getBaseElement());
         }
@@ -123,6 +134,7 @@ public class Hypothesis {
             elmts.addAll(e.elmts);
             axioms.addAll(e.axioms);
         }
+        changes++;
     }
 
     /**
@@ -344,6 +356,21 @@ public class Hypothesis {
      * this hypothesis
      */
     private PathFinder saturatedGraph() {
+        long now = totalChanges();
+        if (saturated == null || saturatedAt != now) {
+            saturated = findSaturatedGraph();
+            saturatedAt = now;
+        }
+        return saturated;
+    }
+
+    /** The number of changes to this hypothesis and its ancestors. It never decreases. */
+    private long totalChanges() {
+        return changes + (parent == null ? 0 : parent.totalChanges());
+    }
+
+    /** The saturated graph with the current content of this hypothesis, built if necessary. */
+    private PathFinder findSaturatedGraph() {
         Set<Inequality> inequalities = getInequalities();
         Set<Element> elements = getElements();
         List<Axiom> allAxioms = getAxioms();
