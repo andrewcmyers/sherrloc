@@ -1,0 +1,14 @@
+CONSTRUCTOR lo 0
+CONSTRUCTOR a 0
+CONSTRUCTOR b 0
+CONSTRUCTOR hi 0
+
+%%
+lo <= a;
+lo <= b;
+a <= hi;
+b <= hi;
+
+%%
+v <= ((a meet a) join lo);
+(a join v) <= w;

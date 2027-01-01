@@ -1,6 +1,7 @@
 package sherrloc.constraint.ast;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -18,7 +19,7 @@ public class JoinElement extends EnumerableElement {
     }
 
     /**
-     * flatten nested join elements
+     * flatten nested join elements and drop repeated ones
      */
     private void flat() {
         List<Element> flat = new ArrayList<Element>();
@@ -29,7 +30,7 @@ public class JoinElement extends EnumerableElement {
                 flat.add(e);
             }
         }
-        elements = flat;
+        elements = new ArrayList<Element>(new LinkedHashSet<Element>(flat));
     }
 
     @Override
